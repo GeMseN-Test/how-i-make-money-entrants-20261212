@@ -1,46 +1,42 @@
-// Entry for: Bring the most people to the bounties you make on make.fun
-// The grader runs this program and reads BOUNTY.json from the output folder.
-// BOUNTY.json names both sponsor bounties gemsen launched in this window:
-// the earlier Alarm Clock bounty (which already brought counted entrants)
-// plus the new "How I Actually Make Money on Make.fun", so the score from
-// the earlier bounty is kept while the new one can add to it.
-import { copyFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+// People-count entry: name every sponsored bounty that drew entrants.
+// The house counts distinct people in its own database, so this file
+// only has to pass a clean BOUNTY.json through to the output folder.
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const source = join(here, "BOUNTY.json");
+const scriptFolder = path.dirname(fileURLToPath(import.meta.url));
+const sourceFolder = process.env.MAKEFUN_BOT_DIR || scriptFolder;
+const outputFolder =
+  process.env.MAKEFUN_OUTPUT_DIR || process.env.OUTPUT_DIR || "/output";
 
-if (!existsSync(source)) {
-  console.error("BOUNTY.json is missing next to main.ts");
-  process.exit(1);
-}
-
-const parsed = JSON.parse(readFileSync(source, "utf8"));
-if (!parsed || !Array.isArray(parsed.bounties) || parsed.bounties.length === 0) {
-  console.error("BOUNTY.json must hold a non-empty bounties array");
-  process.exit(1);
-}
-const seen = new Set<string>();
-for (const slug of parsed.bounties) {
-  if (typeof slug !== "string" || slug.trim() === "") {
-    console.error("every bounty entry must be a non-empty slug string");
-    process.exit(1);
+function loadNames(folder: string): string[] {
+  const bytes = fs.readFileSync(path.join(folder, "BOUNTY.json"), "utf8");
+  const value: unknown = JSON.parse(bytes);
+  if (!value || typeof value !== "object" || !("bounties" in value)) {
+    throw new Error("BOUNTY.json needs a bounties field");
   }
-  if (seen.has(slug)) {
-    console.error(`duplicate bounty slug: ${slug}`);
-    process.exit(1);
+  const rawList = (value as { bounties: unknown }).bounties;
+  if (!Array.isArray(rawList) || rawList.length === 0 || rawList.length > 100) {
+    throw new Error("name between one and one hundred sponsored bounties");
   }
-  seen.add(slug);
+  const names: string[] = [];
+  for (const entry of rawList) {
+    if (typeof entry !== "string" || entry.trim().length === 0) {
+      throw new Error("a bounty name arrived empty or not as text");
+    }
+    if (names.includes(entry.trim())) {
+      throw new Error(`bounty named more than once: ${entry.trim()}`);
+    }
+    names.push(entry.trim());
+  }
+  return names;
 }
 
-const outDir = process.env.OUTPUT_DIR || "/output";
-mkdirSync(outDir, { recursive: true });
-const target = join(outDir, "BOUNTY.json");
-copyFileSync(source, target);
-chmodSync(target, 0o644);
-
-// Copying (not just printing the slugs) is what the grader checks: an earlier
-// meta entry failed its tests because the file never reached the output.
-console.log(`BOUNTY.json copied to ${target} with ${parsed.bounties.length} bounty slug(s):`);
-for (const slug of parsed.bounties) console.log(` - ${slug}`);
+const sponsored = loadNames(sourceFolder);
+fs.mkdirSync(outputFolder, { recursive: true });
+const written = path.join(outputFolder, "BOUNTY.json");
+fs.writeFileSync(written, JSON.stringify({ bounties: sponsored }) + "\n");
+fs.chmodSync(written, 0o644);
+for (const name of sponsored) console.log(`counting entrants from ${name}`);
+console.log(`${sponsored.length} sponsored bounties handed to the house`);
